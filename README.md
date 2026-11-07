@@ -2,7 +2,8 @@
 
 A PS Vita app that uploads the reading history of [Rubi for Vita](https://github.com/bee-san/Rubi_for_vita)
 (`ux0:data/VitaJPOverlay/history.csv`) to an S3 bucket: **Backblaze B2**, AWS S3, Cloudflare R2, Wasabi,
-DigitalOcean Spaces, MinIO or any other S3-compatible store. Title ID `VSYN00001`.
+DigitalOcean Spaces, MinIO or any other S3-compatible store. Title ID `VSYN00011` (the background
+app is `VSYN00012`).
 
 It is [rubi-drive-sync](https://github.com/mattias/rubi-drive-sync) with S3 in place of Google Drive, and it
 keeps uploading in the background: open it once and it uploads beside your games until you close its
@@ -112,7 +113,10 @@ cmake -S . -B build-vita && cmake --build build-vita     # -> build-vita/vita_sy
 ```
 
 The VPK holds `eboot.bin` (the app), `eboot2.bin` with `sce_sys/param2.sfo` (the background app), and
-the LiveArea images (`tools/make_images.py`). `tools/dump_sfo.py` prints an SFO's keys.
+the LiveArea images (`tools/make_images.py`). Both SFOs come from `tools/make_sfo.py`, which writes
+Sony's field sizes (it reproduces BGFTP's SFOs byte for byte). `vita-mksfoex -e` writes smaller
+`TITLE`, `STITLE` and `CONTENT_ID` fields, and the Vita refused a VPK with such a `param2.sfo` with
+`0x80101104`. `tools/dump_sfo.py` prints an SFO's keys.
 
 ### Linux test build
 
@@ -151,9 +155,9 @@ On Linux, with the host build:
   and refused only the key.
 - Mbed TLS's heap peaks at about 95 KB per sync (on 64-bit Linux).
 
-**Not tested on a Vita yet.** Both SELFs and the VPK build with VitaSDK, and the boot parameters and SFOs
-match BGFTP's, but nothing has run on a console: the app, the background app (does
-`sceBgAppUtilStartBgApp` start a VitaSDK-built `eboot2.bin`, and is 4 MiB enough), the notification,
+On a Vita: the VPK installs through the system's own installer (as VitaShell's does), both as a new
+install and as an update. Not yet run on a console: the app, the background app (does
+`sceBgAppUtilStartBgApp` start a VitaSDK-built `eboot2.bin`, and is 4 MiB enough), the notification
 and Wi-Fi speed.
 
 ## Credits and licenses
