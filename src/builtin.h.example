@@ -1,0 +1,8 @@
+/* Copy to src/builtin.h (git ignores it) to build a bucket and key into the app, so it works right
+ * after install without a config.ini. Settings in config.ini that are not empty still win.
+ * Anyone who has the built VPK can read these out of it: use a key limited to this one bucket. */
+#define VS_BUILTIN_ENDPOINT "s3.us-west-004.backblazeb2.com"
+#define VS_BUILTIN_BUCKET "my-bucket"
+#define VS_BUILTIN_ACCESS_KEY_ID "004a1b2c3d4e5f60000000001"
+#define VS_BUILTIN_SECRET_ACCESS_KEY "K004abcdefghijklmnopqrstuvwxyzABC"
+#define VS_BUILTIN_OBJECT_KEY "rubi-history.csv"
