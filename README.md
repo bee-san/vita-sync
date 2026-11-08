@@ -1,171 +1,139 @@
 # Vita Sync
 
-A PS Vita app that uploads the reading history of [Rubi for Vita](https://github.com/bee-san/Rubi_for_vita)
-(`ux0:data/VitaJPOverlay/history.csv`) to an S3 bucket: **Backblaze B2**, AWS S3, Cloudflare R2, Wasabi,
-DigitalOcean Spaces, MinIO or any other S3-compatible store. Title ID `VSYN00011` (the background
-app is `VSYN00012`).
+A PS Vita app that uploads [Rubi for Vita](https://github.com/bee-san/Rubi_for_vita) reading stats
+and exported Anki decks to **Backblaze B2**, AWS S3, Cloudflare R2, Wasabi, DigitalOcean Spaces,
+MinIO, or another S3-compatible store. Title ID: `VSYN00011`.
 
-It is [rubi-drive-sync](https://github.com/mattias/rubi-drive-sync) with S3 in place of Google Drive, and it
-keeps uploading in the background: open it once and it uploads beside your games until you close its
-LiveArea.
+**Uploads run when you open Vita Sync.** Each launch checks stats and completed Rubi deck exports
+once. There is no background uploader, timer, notification service, or background executable.
+After the pass finishes, the app waits for a button press.
 
-## Use
+## Install and use
 
-1. Install `vita_sync.vpk` with VitaShell.
-2. Start **Vita Sync** once. It writes `ux0:data/VitaSync/config.ini` and says what is missing.
-3. Fill in `config.ini` on a PC (VitaShell's FTP or USB mode); see [Backblaze B2](#backblaze-b2) below.
-   [`config.example.ini`](config.example.ini) is the same file.
-4. Start Vita Sync again. It uploads `history.csv` if it changed since the last upload, then starts the
-   **background sync**. **×** syncs again, **△** uploads anyway, **○** quits.
+1. Install the latest release's `vita_sync.vpk` with VitaShell. It updates the existing Vita Sync app.
+2. Open **Vita Sync**. On first use, it creates `ux0:data/VitaSync/config.ini` and reports missing settings.
+3. Fill in `config.ini` with VitaShell's FTP or USB mode; see [Backblaze B2](#backblaze-b2).
+   Existing settings and upload records remain on the memory card when you update.
+4. Open Vita Sync when you want to upload. **×** runs another pass, **△** uploads all eligible files
+   again, and **○** cancels an upload or quits from the menu.
 
-Leave Vita Sync's LiveArea open (press PS and start your game as usual): the background sync keeps
-running beside the game. It checks the file every minute and uploads it once it has not changed for a
-minute, or at least every 10 minutes while you keep reading. If an upload fails, the Vita shows a
-notification; open Vita Sync to see why.
+You can close the app or return to your game after the upload pass. Failed files are checked again
+the next time you open the app or press **×**. Old `background`, `poll_seconds`, `settle_seconds`, and
+`max_wait_seconds` settings are ignored, even if enabled. If the previous version is still open,
+close its LiveArea before installing the update.
 
-The background sync stops when:
+### Stats and Anki decks
 
-- you close (peel off) Vita Sync's LiveArea,
-- a game that needs extended memory starts (the system ends background apps then),
-- the Vita restarts.
-
-Open Vita Sync again to restart it. It keeps the Vita awake only while an upload runs. To turn it off,
-set `background = off` in `config.ini`.
-
-### Why a background app and not a plugin
-
-A taiHEN plugin under `*main` would start by itself at boot, but it lives in SceShell's memory, and
-SceShell has almost nothing to spare while a game runs: 28-98 KiB free, measured in Rubi's
-[vita-memory.md](https://github.com/bee-san/Rubi_for_vita/blob/main/docs/vita-memory.md). Rubi took its own
-network and TLS code out of SceShell for that reason. TLS for an upload needs about 1 MB here, so this
-uses a background application (`eboot2.bin`, started with `sceBgAppUtilStartBgApp`) instead. It has a
-process and a 4 MiB budget of its own, and takes nothing from SceShell or the game. This follows
-GrapheneCt's [BGFTP](https://github.com/GrapheneCt/BGFTP).
+- Stats: `ux0:data/VitaJPOverlay/history.csv`, uploaded to the existing configured `key`.
+- Decks: completed Rubi exports directly inside `ux0:data/VitaJPOverlay/anki/`, with names following
+  `YYYY-MM-DD_HHMMSS[-all]-Ncard[s][-k].apkg`.
+- Each deck uploads whole, including its packaged screenshots and media. Temporary `.apkg.tmp`
+  files, queued cards, imported collections, subdirectories, and symbolic links are excluded.
+  Export cards in Rubi first; Vita Sync uploads completed packages.
+- Decks go beside the stats in an `anki/` folder. For example, `key = vita/rubi-history.csv` sends
+  decks to `vita/anki/<original-filename>.apkg`. The default `key = rubi-history.csv` uses `anki/`.
+  Set `anki_prefix` to choose another folder in the bucket.
+- Each file has its own upload record. Unchanged files are skipped, successful files stay recorded
+  if another upload fails, and missing stats do not prevent available decks from uploading.
+  A missing or empty Anki export folder is normal.
 
 ## Backblaze B2
 
-1. **Buckets → Create a Bucket**: private. Note the **Endpoint** on the bucket's card, for example
+1. **Buckets → Create a Bucket**: private. Note its endpoint, for example
    `s3.us-west-004.backblazeb2.com`.
-2. **Lifecycle Settings**: B2 keeps every version of a file by default and each upload is a new version,
-   so choose **Keep only the last version of the file**.
-3. **Application Keys → Add a New Application Key**: allow access to this bucket only, Read and Write.
-   Copy the **keyID** and the **applicationKey** (shown once).
-4. `config.ini`:
+2. **Lifecycle Settings**: choose **Keep only the last version of the file** if you do not want B2
+   to retain older versions of stats and changed exports.
+3. **Application Keys → Add a New Application Key**: restrict access to this bucket and allow uploads.
+   Copy the **keyID** and **applicationKey**.
+4. In `ux0:data/VitaSync/config.ini`:
 
    ```ini
    endpoint = s3.us-west-004.backblazeb2.com
    bucket = my-vita-bucket
-   access_key_id = 004a1b2c3d4e5f60000000001
-   secret_access_key = K004abcdefghijklmnopqrstuvwxyzABC
+   access_key_id = YOUR_KEY_ID
+   secret_access_key = YOUR_APPLICATION_KEY
    key = vita/rubi-history.csv
    ```
 
-The region comes from the endpoint (`us-west-004` here). For other providers, set `endpoint`, and
-`region` if the endpoint does not contain it (Backblaze and AWS endpoints do; R2 uses `auto`). AWS gets
-virtual-hosted addressing (`bucket.endpoint`) by default. Every setting is explained in
-[`config.example.ini`](config.example.ini).
+The region is derived from Backblaze and AWS endpoints. Other providers may need `region` set
+explicitly; R2 uses `auto`. AWS uses virtual-hosted addressing when possible. See
+[`config.example.ini`](config.example.ini) for all settings.
 
-The key is stored in plain text on the memory card, as rubi-drive-sync's Google token is. Use a key
-limited to this one bucket.
+Credentials are stored in plain text on the memory card. Use an application key restricted to the
+destination bucket and covering both the stats key and Anki prefix.
 
 ### Building a bucket into the app
 
-To make a VPK that works right after install, with no `config.ini`, copy `src/builtin.h.example` to
-`src/builtin.h` (git ignores it), fill in the endpoint, bucket, keyID and applicationKey, and build. A
-`config.ini` can still override any setting that is not left empty. The key can be read out of the
-VPK, so share such a VPK only with people you would give the key to.
+For a private preconfigured build, copy `src/builtin.h.example` to ignored `src/builtin.h`, fill it in,
+and build. Nonempty `config.ini` values override built-in settings. Credentials can be extracted
+from such a VPK, so distribute it only to people who should have them. Standard releases do not
+embed credentials.
 
-## What the app keeps on the Vita
+## Files on the Vita
 
-`ux0:data/VitaSync/`:
+`ux0:data/VitaSync/` contains:
 
-| File | What |
+| File | Purpose |
 |---|---|
-| `config.ini` | Your settings and key |
-| `state.txt` | Size, time and MD5 of the file at the last upload, and where it went; delete it to upload again |
-| `app.log` | What the app's screen showed during the last run |
-| `bg.log` | The background sync's log, with times in UTC (64 KB, then `bg.log.old`) |
+| `config.ini` | Destination settings and credentials |
+| `state.txt` | Last successful stats upload |
+| `state-*.txt` | Independent upload record for each exported deck and destination |
+| `app.log` | The app's output during the last upload pass |
 
-## How it uploads
+Deleting upload records makes the corresponding files upload again. Old `bg.log` files are unused.
 
-- One signed `PUT` (AWS Signature Version 4) of the whole file, overwriting the same object each time.
-  `history.csv` is a few MB, well under S3's 5 GB limit for one PUT.
-- The file is read twice: once to hash it (SHA-256 for the signature, MD5 for `Content-MD5`) and once
-  to send the same bytes. Rubi only appends to `history.csv`, except that it may rewrite its last line
-  within 750 ms. If the file changes between the two reads, the server refuses the body, nothing
-  partial is stored, and the next sync sends it again.
-- The background sync waits for the file to settle (`settle_seconds`) so it does not upload in the
-  middle of an append, but uploads at least every `max_wait_seconds` while you read.
-- If the Vita's clock is more than 5 minutes off, it uses the time from the server's answer and tries
-  again. S3 refuses requests that are more than 15 minutes off.
-- TLS 1.2 with Mbed TLS. The roots of the common S3 hosts are built in (`src/roots.h`; Let's Encrypt
-  for Backblaze, Amazon, DigiCert, Google Trust Services, SSL.com, Sectigo). For a self-hosted server, put
-  its root in a PEM file and set `ca_file`.
+## How uploads work
+
+Each changed file uses one signed `PUT` (AWS Signature Version 4), streamed with bounded memory.
+It is read first for its SHA-256 signature and `Content-MD5`, then read again while sending. If bytes
+change between reads, the server's integrity check rejects the upload. The next opening can retry.
+Individual files must fit the provider's single-PUT limit (normally 5 GB).
+
+Transient failures have bounded retries during the foreground pass. If the Vita clock is more than
+five minutes off, the app can retry using the server's `Date`. TLS 1.2 uses Mbed TLS 3.6.7 and built-in
+root certificates for common S3 providers. A self-hosted server can supply `ca_file`.
 
 ## Build
 
-Needs [VitaSDK](https://vitasdk.org) (with `VITASDK` set) and Mbed TLS 3.6.7, which
-`tools/get_mbedtls.sh` downloads into `third_party/` and checks against its SHA-256.
+Requires [VitaSDK](https://vitasdk.org), `VITASDK` set, and Mbed TLS 3.6.7. The download script
+checks the source archive's SHA-256.
 
 ```sh
 tools/get_mbedtls.sh
-cmake -S . -B build-vita && cmake --build build-vita     # -> build-vita/vita_sync.vpk
+cmake -S . -B build-vita
+cmake --build build-vita --parallel
+# build-vita/vita_sync.vpk
 ```
 
-The VPK holds `eboot.bin` (the app), `eboot2.bin` with `sce_sys/param2.sfo` (the background app), and
-the LiveArea images (`tools/make_images.py`). Both SFOs come from `tools/make_sfo.py`, which writes
-Sony's field sizes (it reproduces BGFTP's SFOs byte for byte). `vita-mksfoex -e` writes smaller
-`TITLE`, `STITLE` and `CONTENT_ID` fields, and the Vita refused a VPK with such a `param2.sfo` with
-`0x80101104`. `tools/dump_sfo.py` prints an SFO's keys.
+The VPK contains one foreground `eboot.bin`, its `sce_sys/param.sfo`, and LiveArea assets. It has no
+`eboot2.bin` or `param2.sfo`. The existing title ID and content ID are retained for updates. The SFO
+generator preserves Sony's expected field sizes. `tools/check_vpk.py` verifies foreground metadata.
 
-### Linux test build
-
-The same sync code (SigV4, HTTP, TLS, the background loop) builds on Linux:
+### Linux verification
 
 ```sh
-cmake -S . -B build-host -DHOST_BUILD=ON && cmake --build build-host
-build-host/vitasync_host --selftest           # AWS's SigV4 test vectors, snprintf, dates, ini
-build-host/vitasync_host --data DIR [--force] # one sync with DIR/config.ini (source = a local file)
-build-host/vitasync_host --data DIR --watch   # the background loop; Ctrl+C stops it
+tools/get_mbedtls.sh
+cmake -S . -B build-host -DHOST_BUILD=ON
+cmake --build build-host --parallel
+build-host/vitasync_host --selftest
+python3 tools/test_sync.py build-host/vitasync_host
+build-host/vitasync_host --data DIR [--force]
 ```
 
-`VS_CLOCK_OFFSET=3600` skews its clock to test the clock correction; `VS_MEMSTATS=1` prints Mbed TLS's
-peak heap. For a local S3 server with TLS, [Versity Gateway](https://github.com/versity/versitygw) works:
+Integration tests use a local HTTPS S3 server to check signatures and payload hashes, file selection,
+independent upload records, and retry behavior. They require Python 3 and OpenSSL.
+`VS_CLOCK_OFFSET=3600` skews the host clock; `VS_MEMSTATS=1` reports TLS peak heap usage.
 
-```sh
-podman run -d -p 127.0.0.1:19000:7070 -v $PWD/certs:/certs -v $PWD/data:/data docker.io/versity/versitygw \
-  --access KEY --secret SECRET --cert /certs/public.crt --key /certs/private.key posix /data
-```
-
-with `endpoint = localhost:19000` and `ca_file` set to the CA that signed `public.crt`.
-
-## Tested
-
-On Linux, with the host build:
-
-- AWS's published SigV4 test vectors (GET object, PUT object, GET lifecycle).
-- Uploads to a Versity Gateway over TLS, which checks every signature: 3.9 MB files, a key with a space,
-  an empty file, "no change", `--force`, a 60-minute clock skew corrected from the server's `Date`, and the
-  errors for a wrong secret, a wrong key ID, a missing bucket, an untrusted certificate, an `http://`
-  endpoint and a server that is down. The stored file's MD5 matched each time.
-- The background loop: it waits for the file to settle, uploads at most every `max_wait_seconds` while
-  the file keeps changing, backs off after a failure and notifies once.
-- TLS with the built-in roots against Backblaze B2 (us-west-004, eu-central-003), AWS S3, Wasabi,
-  DigitalOcean Spaces and Google Cloud Storage. With a made-up key, each server parsed the signed request
-  and refused only the key.
-- Mbed TLS's heap peaks at about 95 KB per sync (on 64-bit Linux).
-
-On a Vita: the VPK installs through the system's own installer (as VitaShell's does), both as a new
-install and as an update. Not yet run on a console: the app, the background app (does
-`sceBgAppUtilStartBgApp` start a VitaSDK-built `eboot2.bin`, and is 4 MiB enough), the notification
-and Wi-Fi speed.
+GitHub Actions runs host checks, builds the VPK using a pinned VitaSDK image, checks its contents,
+and publishes a versioned release with SHA-256 checksums. Installation and actual Vita Wi-Fi
+behavior still need verification on hardware.
 
 ## Credits and licenses
 
-- `src/http.c`, `src/tls.c` and the app's structure come from
-  [rubi-drive-sync](https://github.com/mattias/rubi-drive-sync) by mattias, MIT
-  ([licenses/rubi-drive-sync-MIT.txt](licenses/rubi-drive-sync-MIT.txt)).
-- `src/debugScreen*.c/h` come from VitaSDK's samples; `src/debugScreenFont.c` from PSPSDK (BSD, see its
-  header).
-- Mbed TLS, which the build downloads, is Apache-2.0.
-- The background app's setup follows GrapheneCt's BGFTP (MIT).
+- S3 uploads replace Google Drive in [rubi-drive-sync](https://github.com/mattias/rubi-drive-sync)
+  by mattias. `src/http.c`, `src/tls.c`, and the app structure derive from that MIT project;
+  see [licenses/rubi-drive-sync-MIT.txt](licenses/rubi-drive-sync-MIT.txt).
+- `src/debugScreen*.c/h` derive from VitaSDK samples; `src/debugScreenFont.c` derives from PSPSDK
+  (BSD; see its header).
+- Mbed TLS is Apache-2.0.
+- The previous background implementation followed GrapheneCt's BGFTP (MIT).

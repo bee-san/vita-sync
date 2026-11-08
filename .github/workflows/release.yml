@@ -1,0 +1,128 @@
+name: Build and release
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: vita-sync-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  RELEASE_TAG: v1.1.0
+
+jobs:
+  host:
+    name: Host upload tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch checksum-pinned Mbed TLS
+        run: sh tools/get_mbedtls.sh
+      - name: Build
+        run: |
+          cmake -S . -B build-host -DHOST_BUILD=ON
+          cmake --build build-host --parallel 2
+      - name: Signing and utility self-tests
+        run: build-host/vitasync_host --selftest
+      - name: Upload integration tests
+        run: python3 tools/test_sync.py build-host/vitasync_host
+
+  vita:
+    name: Vita VPK
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    # The same SDK image as Rubi_for_vita's release build.
+    container: vitasdk/vitasdk@sha256:8227da1b596d981f4513cd9b36bda1e43857f6dae5bcf4312c1cd40167f7d9bb
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        shell: bash
+        run: |
+          sh tools/get_mbedtls.sh
+          cmake -S . -B build-vita -DCMAKE_BUILD_TYPE=Release
+          cmake --build build-vita --parallel 2
+      - name: Verify foreground-only update package
+        run: python3 tools/check_vpk.py build-vita/vita_sync.vpk
+      - name: Stage release files
+        shell: bash
+        run: |
+          mkdir release
+          cp build-vita/vita_sync.vpk config.example.ini release/
+          cd release
+          sha256sum vita_sync.vpk config.example.ini > SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: VitaSync-v1.1.0
+          path: release/
+          if-no-files-found: error
+          retention-days: 14
+
+  release:
+    name: Publish v1.1.0
+    needs: [host, vita]
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: VitaSync-v1.1.0
+          path: release
+      - name: Check whether this version is already published
+        id: existing
+        shell: bash
+        run: |
+          set -euo pipefail
+          if gh api "repos/$GH_REPO/releases/tags/$RELEASE_TAG" > existing.json 2> existing.err; then
+            if jq -e '.draft == false' existing.json > /dev/null; then
+              echo "published=true" >> "$GITHUB_OUTPUT"
+              echo "$RELEASE_TAG is already published; leaving its assets unchanged."
+            else
+              echo "draft=true" >> "$GITHUB_OUTPUT"
+            fi
+          elif grep -q 'HTTP 404' existing.err; then
+            echo "published=false" >> "$GITHUB_OUTPUT"
+          else
+            cat existing.err >&2
+            exit 1
+          fi
+      - name: Release notes
+        if: steps.existing.outputs.published != 'true'
+        shell: bash
+        run: |
+          cat > notes.md <<'NOTES'
+          Vita Sync now uploads when you open the app. The background executable and periodic upload loop have been removed.
+
+          - Uploads Rubi's reading history and Anki decks exported by Rubi.
+          - Skips files that have already been uploaded unchanged.
+          - Existing Backblaze/S3 settings in `ux0:data/VitaSync/config.ini` are preserved.
+
+          Install **vita_sync.vpk** with VitaShell, replacing Vita Sync, then open it to upload. Close the old app's LiveArea before installing the update to stop any previously running background sync.
+
+          Host signing and upload integration tests and the Vita cross-build passed. The VPK was checked for the existing title ID, version, and absence of background app files. Console testing remains to be done.
+          NOTES
+      - name: Create draft release
+        if: steps.existing.outputs.published != 'true' && steps.existing.outputs.draft != 'true'
+        run: gh release create "$RELEASE_TAG" --target "$GITHUB_SHA" --draft --title "Vita Sync 1.1.0" --notes-file notes.md
+      - name: Upload checked files and publish
+        if: steps.existing.outputs.published != 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd release
+          sha256sum --check SHA256SUMS
+          gh release upload "$RELEASE_TAG" vita_sync.vpk config.example.ini SHA256SUMS --clobber
+          gh release edit "$RELEASE_TAG" --draft=false --latest --notes-file ../notes.md

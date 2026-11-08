@@ -52,13 +52,11 @@ static const char TEMPLATE[] =
 	"# Extra root certificates (PEM), for example for a self-hosted MinIO.\n"
 	"# ca_file = ux0:data/VitaSync/ca.pem\n"
 	"\n"
-	"# Background sync: opening Vita Sync starts a background app that keeps running beside games\n"
-	"# until Vita Sync's LiveArea is closed. It checks the file every poll_seconds and uploads it\n"
-	"# once it has been unchanged for settle_seconds, or a change has waited max_wait_seconds.\n"
-	"# background = on\n"
-	"# poll_seconds = 60\n"
-	"# settle_seconds = 60\n"
-	"# max_wait_seconds = 600\n";
+	"# Completed Rubi Anki exports are uploaded once per app launch too.\n"
+	"# anki_source = ux0:data/VitaJPOverlay/anki\n"
+	"# anki_prefix = anki/\n"
+	"# By default the prefix is beside key: vita/history.csv -> vita/anki/.\n"
+	"# Old background/poll/settle/max_wait settings are ignored.\n";
 
 static int ends_with(const char *s, const char *suffix)
 {
@@ -138,10 +136,7 @@ int config_load(vs_config *c, char *err, unsigned errn)
 	vs_strlcpy(c->key, VS_BUILTIN_OBJECT_KEY, sizeof c->key);
 	vs_strlcpy(c->source, VS_DEFAULT_SOURCE, sizeof c->source);
 	vs_strlcpy(c->content_type, "text/csv", sizeof c->content_type);
-	c->background = 1;
-	c->poll_seconds = 60;
-	c->settle_seconds = 60;
-	c->max_wait_seconds = 600;
+	vs_strlcpy(c->anki_source, VS_DEFAULT_ANKI_DIR, sizeof c->anki_source);
 
 	config_path(path, sizeof path);
 	if (plat_read_file(path, text, sizeof text) < 0) {
@@ -153,7 +148,6 @@ int config_load(vs_config *c, char *err, unsigned errn)
 	}
 	const char *p = text;
 	while (vs_ini_next(&p, key, sizeof key, val, sizeof val)) {
-		long long num = vs_atoll(val, NULL);
 		if (!strcmp(key, "endpoint") && val[0])
 			vs_strlcpy(endpoint, val, sizeof endpoint);
 		else if (!strcmp(key, "region"))
@@ -174,14 +168,10 @@ int config_load(vs_config *c, char *err, unsigned errn)
 			vs_strlcpy(c->content_type, val, sizeof c->content_type);
 		else if (!strcmp(key, "ca_file"))
 			vs_strlcpy(c->ca_file, val, sizeof c->ca_file);
-		else if (!strcmp(key, "background"))
-			c->background = !(!vs_strcasecmp(val, "off") || !vs_strcasecmp(val, "no") || !strcmp(val, "0"));
-		else if (!strcmp(key, "poll_seconds") && num > 0)
-			c->poll_seconds = num < 10 ? 10 : (int)num;
-		else if (!strcmp(key, "settle_seconds") && num >= 0)
-			c->settle_seconds = (int)num;
-		else if (!strcmp(key, "max_wait_seconds") && num > 0)
-			c->max_wait_seconds = (int)num;
+		else if (!strcmp(key, "anki_source") && val[0])
+			vs_strlcpy(c->anki_source, val, sizeof c->anki_source);
+		else if (!strcmp(key, "anki_prefix") && val[0])
+			vs_strlcpy(c->anki_prefix, val[0] == '/' ? val + 1 : val, sizeof c->anki_prefix);
 	}
 
 	if (!endpoint[0] || !c->bucket[0] || !c->access_key[0] || !c->secret_key[0]) {
@@ -210,6 +200,24 @@ int config_load(vs_config *c, char *err, unsigned errn)
 	} else /* AWS prefers bucket.host, but that breaks TLS for bucket names with dots */
 		c->virtual_host = ends_with(c->host, ".amazonaws.com") && !strchr(c->bucket, '.');
 	derive_region(c);
+	if (!c->anki_prefix[0]) {
+		const char *slash = strrchr(c->key, '/');
+		size_t parent = slash ? (size_t)(slash - c->key + 1) : 0;
+		if (parent + sizeof "anki/" > sizeof c->anki_prefix) {
+			vs_snprintf(err, errn, "key leaves no room for the Anki prefix");
+			return -1;
+		}
+		memcpy(c->anki_prefix, c->key, parent);
+		vs_strlcpy(c->anki_prefix + parent, "anki/", sizeof c->anki_prefix - parent);
+	} else if (c->anki_prefix[strlen(c->anki_prefix) - 1] != '/') {
+		size_t n = strlen(c->anki_prefix);
+		if (n + 2 > sizeof c->anki_prefix) {
+			vs_snprintf(err, errn, "anki_prefix is too long");
+			return -1;
+		}
+		c->anki_prefix[n] = '/';
+		c->anki_prefix[n + 1] = 0;
+	}
 	return 0;
 }
 
@@ -223,3 +231,4 @@ void config_host_header(const vs_config *c, char *out, unsigned n)
 	else
 		vs_snprintf(out, n, "%s%s", c->host, port);
 }
+

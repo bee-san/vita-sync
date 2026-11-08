@@ -14,12 +14,14 @@ typedef struct {
 	long long size, mtime; /* of the source file at the last successful upload */
 	long long uploaded;    /* when (UTC) */
 	char md5[33];
-	char target[800];      /* host/bucket/key it went to */
+	char target[1200];      /* host/bucket/key it went to */
 } vs_state;
 
-/* Uploads the source file if it changed since the last upload (or always, with force).
+/* Uploads history and completed Rubi Anki packages if changed (or always, with force).
  * attempts: tries for network errors and 5xx answers. interactive: wait for Wi-Fi and give hints. */
 int sync_run(int force, int attempts, int interactive);
-int sync_state_load(vs_state *s); /* 0 = there is a state */
+int sync_state_load(vs_state *s); /* history state.txt, 0 = there is a state */
+int sync_is_rubi_deck_name(const char *name); /* finalized exporter names only */
 
 #endif
+

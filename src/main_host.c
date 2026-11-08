@@ -1,7 +1,6 @@
 /* Linux build: runs the same sync code as the Vita, for tests.
  *   vitasync_host --selftest               known answers for SigV4, snprintf, dates, ini; no network
  *   vitasync_host [--data DIR] [--force]   one sync with DIR/config.ini (default ./hostdata)
- *   vitasync_host [--data DIR] --watch     the plugin's background loop (Ctrl+C stops it)
  * VS_CLOCK_OFFSET=<seconds> skews our clock, to test the clock correction. */
 #define _GNU_SOURCE
 #include "config.h"
@@ -9,9 +8,10 @@
 #include "sigv4.h"
 #include "sync.h"
 #include "util.h"
-#include "watch.h"
 
 #include <fcntl.h>
+#include <dirent.h>
+#include <errno.h>
 #include <malloc.h>
 #include <netdb.h>
 #include <signal.h>
@@ -53,7 +53,6 @@ void ui_progress(const char *fmt, ...)
 	fflush(stdout);
 }
 
-void ui_notify(const char *text) { printf("[notification] %s\n", text); }
 int plat_cancel_requested(void) { return g_stop != 0; }
 void plat_sleep_ms(int ms) { usleep((useconds_t)ms * 1000); }
 void plat_keep_awake(void) {}
@@ -101,14 +100,48 @@ long long plat_time(long long *t)
 int plat_stat(const char *path, long long *size, long long *mtime)
 {
 	struct stat st;
-	if (stat(path, &st))
+	if (lstat(path, &st) || !S_ISREG(st.st_mode))
 		return 1;
 	*size = st.st_size;
 	*mtime = st.st_mtime;
 	return 0;
 }
 
-int plat_open_read(const char *path) { return open(path, O_RDONLY); }
+int plat_each_file(const char *dir, int (*visit)(const char *name, void *ctx), void *ctx)
+{
+	struct stat st;
+	if (lstat(dir, &st))
+		return errno == ENOENT ? 1 : -1;
+	if (!S_ISDIR(st.st_mode))
+		return -1;
+	DIR *d = opendir(dir);
+	if (!d)
+		return -1;
+	int rc = 0;
+	struct dirent *ent;
+	for (;;) {
+		errno = 0;
+		ent = readdir(d);
+		if (!ent) {
+			if (errno)
+				rc = -1;
+			break;
+		}
+		if (fstatat(dirfd(d), ent->d_name, &st, AT_SYMLINK_NOFOLLOW)) {
+			rc = -1;
+			break;
+		}
+		if (S_ISREG(st.st_mode) && visit(ent->d_name, ctx)) {
+			rc = -1;
+			break;
+		}
+	}
+	if (closedir(d))
+		rc = -1;
+	return rc;
+}
+
+int plat_open_read(const char *path) { return open(path, O_RDONLY | O_NOFOLLOW); }
 int plat_read(int h, void *buf, size_t n) { return (int)read(h, buf, n); }
 void plat_close(int h) { close(h); }
 
@@ -249,6 +282,30 @@ static void test_ini(void)
 	g_fails += !ok;
 }
 
+static void test_deck_names(void)
+{
+	static const char *const good[] = {
+		"2026-11-08_110000-1card.apkg",
+		"2026-11-08_110000-20cards.apkg",
+		"2026-11-08_110000-all-1card-2.apkg",
+		"2026-11-08_110000-all-20000cards-99.apkg"
+	};
+	static const char *const bad[] = {
+		"", "other.apkg", "2026-11-08_110000.apkg.tmp",
+		"2026-11-08_110000-1card.apkg.tmp", "2026-11-08_110000-0cards.apkg",
+		"2026-11-08_110000-1cards.apkg", "2026-11-08_110000-2card.apkg",
+		"2026-11-08_110000-02cards.apkg", "2026-11-08_110000-2cards-1.apkg",
+		"2026-11-08_110000-2cards-100.apkg", "../2026-11-08_110000-2cards.apkg",
+		"2026-11-08_110000-2cards.apkg/extra", "2026-11-08_11ab00-2cards.apkg"
+	};
+	int before = g_fails;
+	for (unsigned i = 0; i < sizeof good / sizeof good[0]; i++)
+		g_fails += !sync_is_rubi_deck_name(good[i]);
+	for (unsigned i = 0; i < sizeof bad / sizeof bad[0]; i++)
+		g_fails += sync_is_rubi_deck_name(bad[i]);
+	printf("Rubi package names     %s\n", g_fails == before ? "ok" : "FAILED");
+}
+
 static void on_signal(int sig)
 {
 	(void)sig;
@@ -257,7 +314,7 @@ static void on_signal(int sig)
 
 int main(int argc, char **argv)
 {
-	int force = 0, watch = 0;
+	int force = 0;
 	const char *off = getenv("VS_CLOCK_OFFSET");
 	if (off)
 		g_clock_offset = atoll(off);
@@ -266,17 +323,16 @@ int main(int argc, char **argv)
 			test_fmt();
 			test_dates();
 			test_ini();
+			test_deck_names();
 			g_fails += sigv4_selftest();
 			printf(g_fails ? "SELFTEST: %d failed\n" : "SELFTEST: ok\n", g_fails);
 			return g_fails != 0;
 		} else if (!strcmp(argv[i], "--force")) {
 			force = 1;
-		} else if (!strcmp(argv[i], "--watch")) {
-			watch = 1;
 		} else if (!strcmp(argv[i], "--data") && i + 1 < argc) {
 			g_dir = argv[++i];
 		} else {
-			fprintf(stderr, "usage: %s [--selftest] [--data DIR] [--force] [--watch]\n", argv[0]);
+			fprintf(stderr, "usage: %s [--selftest] [--data DIR] [--force]\n", argv[0]);
 			return 2;
 		}
 	}
@@ -284,12 +340,9 @@ int main(int argc, char **argv)
 	config_write_template(); /* as the Vita app does */
 	signal(SIGINT, on_signal);
 	signal(SIGTERM, on_signal);
-	if (watch) {
-		watch_run();
-		return 0;
-	}
 	int rc = sync_run(force, 3, 1);
 	if (getenv("VS_MEMSTATS"))
 		printf("TLS heap: peak %zu KB, still held %zu KB\n", g_heap_peak / 1024, g_heap_now / 1024);
 	return rc == VS_UPLOADED || rc == VS_UNCHANGED ? 0 : 1;
 }
+

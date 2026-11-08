@@ -1,15 +1,14 @@
 /* What the shared sync code needs from the platform.
- * plat_vita.c (+ main_vita.c or bgapp_vita.c) implements it on the Vita, main_host.c on Linux.
+ * plat_vita.c (+ main_vita.c) implements it on the Vita, main_host.c on Linux.
  * The shared code uses nothing from libc beyond pure string functions (memcpy, strlen, ...), and
  * Mbed TLS takes its memory only from plat_calloc, so its footprint is one fixed block. */
 #ifndef VS_PLATFORM_H
 #define VS_PLATFORM_H
 #include <stddef.h>
 
-/* Output: the app draws on screen and logs, the plugin only logs, the host prints. */
+/* Output: the app draws on screen and logs; the host prints. */
 void ui_printf(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 void ui_progress(const char *fmt, ...) __attribute__((format(printf, 1, 2))); /* overwrites the line */
-void ui_notify(const char *text); /* a system notification (background app); ASCII, <= 63 chars */
 
 int plat_cancel_requested(void); /* 1 = the user (or module_stop) asked to stop */
 void plat_sleep_ms(int ms);
@@ -22,6 +21,9 @@ int plat_net_ready(int wait);
 
 /* Files. mtime is UTC seconds since 1970. 0 = exists. */
 int plat_stat(const char *path, long long *size, long long *mtime);
+/* Nonrecursive, regular files only; no symlinks. Callback receives a basename.
+ * 0 = scanned, 1 = directory absent, -1 = I/O error or callback requested stop. */
+int plat_each_file(const char *dir, int (*visit)(const char *name, void *ctx), void *ctx);
 int plat_open_read(const char *path); /* handle >= 0, or < 0 */
 int plat_read(int h, void *buf, size_t n); /* bytes read, 0 at end, < 0 on error */
 void plat_close(int h);
@@ -42,3 +44,4 @@ int net_recv(int fd, unsigned char *buf, size_t len);
 void net_close(int fd);
 
 #endif
+

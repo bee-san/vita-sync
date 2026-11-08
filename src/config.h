@@ -2,6 +2,7 @@
 #define VS_CONFIG_H
 
 #define VS_DEFAULT_SOURCE "ux0:data/VitaJPOverlay/history.csv"
+#define VS_DEFAULT_ANKI_DIR "ux0:data/VitaJPOverlay/anki"
 
 typedef struct {
 	char host[128];       /* endpoint host, without scheme or port */
@@ -15,10 +16,8 @@ typedef struct {
 	char source[256];     /* file to upload */
 	char content_type[64];
 	char ca_file[256];    /* extra root certificates (PEM), optional */
-	int background;       /* 1: the app starts the background app (eboot2.bin) */
-	int poll_seconds;     /* background app: how often to look at the file */
-	int settle_seconds;   /* ...upload once the file has not changed for this long */
-	int max_wait_seconds; /* ...or once a change has waited this long, even if it keeps changing */
+	char anki_source[256]; /* only finalized Rubi packages in this directory */
+	char anki_prefix[512]; /* object prefix, ending in / */
 } vs_config;
 
 /* Reads plat_data_dir()/config.ini over the built-in settings. 0 = ok; otherwise err says what is wrong. */
@@ -31,3 +30,4 @@ void config_write_template(void);
 void config_host_header(const vs_config *c, char *out, unsigned n);
 
 #endif
+

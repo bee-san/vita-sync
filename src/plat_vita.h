@@ -1,4 +1,4 @@
-/* Vita-only helpers shared by the app (main_vita.c) and the background app (bgapp_vita.c). */
+/* Vita-only helpers used by the foreground app. */
 #ifndef VS_PLAT_VITA_H
 #define VS_PLAT_VITA_H
 
@@ -12,3 +12,4 @@ void vita_net_init(unsigned pool_size);
 void vita_log(const char *name, const char *text);
 
 #endif
+

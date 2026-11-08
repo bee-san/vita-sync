@@ -1,10 +1,11 @@
-/* The Vita side of platform.h, shared by the app and the background app. It uses Sce* calls and
+/* The Vita side of platform.h. It uses Sce* calls and
  * pure string functions only; Mbed TLS's memory is one fixed block (vita_heap_init). */
 #include "plat_vita.h"
 #include "platform.h"
 #include "util.h"
 
 #include <psp2/io/fcntl.h>
+#include <psp2/io/dirent.h>
 #include <psp2/io/stat.h>
 #include <psp2/kernel/clib.h>
 #include <psp2/kernel/processmgr.h>
@@ -93,12 +94,44 @@ int plat_random(void *out, size_t n)
 int plat_stat(const char *path, long long *size, long long *mtime)
 {
 	SceIoStat st;
-	if (sceIoGetstat(path, &st) < 0)
+	if (sceIoGetstat(path, &st) < 0 || !SCE_S_ISREG(st.st_mode))
 		return 1;
 	*size = st.st_size;
 	SceDateTime t = st.st_mtime; /* the Vita keeps file times in UTC */
 	*mtime = vs_epoch(t.year, t.month, t.day, t.hour, t.minute, t.second);
 	return 0;
+}
+
+int plat_each_file(const char *dir, int (*visit)(const char *name, void *ctx), void *ctx)
+{
+	SceIoStat st;
+	/* Rubi creates this directory only when the first package is exported. */
+	int rc = sceIoGetstat(dir, &st);
+	if (rc < 0)
+		return rc == (int)0x80010002 ? 1 : -1; /* ENOENT */
+	if (!SCE_S_ISDIR(st.st_mode))
+		return -1;
+	SceUID d = sceIoDopen(dir);
+	if (d < 0)
+		return -1;
+	SceIoDirent ent;
+	int result = 0;
+	for (;;) {
+		memset(&ent, 0, sizeof ent);
+		rc = sceIoDread(d, &ent);
+		if (rc <= 0) {
+			if (rc < 0)
+				result = -1;
+			break;
+		}
+		if (SCE_S_ISREG(ent.d_stat.st_mode) && visit(ent.d_name, ctx)) {
+			result = -1;
+			break;
+		}
+	}
+	if (sceIoDclose(d) < 0)
+		result = -1;
+	return result;
 }
 
 int plat_open_read(const char *path) { return sceIoOpen(path, SCE_O_RDONLY, 0); }
@@ -253,3 +286,4 @@ int net_recv(int fd, unsigned char *b, size_t n)
 }
 
 void net_close(int fd) { sceNetSocketClose(fd); }
+

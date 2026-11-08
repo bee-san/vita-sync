@@ -2,7 +2,7 @@
  *
  * Sockets, time, randomness, memory and snprintf come from our platform layer instead of newlib:
  * on the Vita all of Mbed TLS's memory is then one fixed block (plat_calloc), which keeps the
- * background app's footprint known, and the Linux test build runs the very same paths. */
+ * app's footprint known, and the Linux test build runs the very same paths. */
 #include <stddef.h>
 
 #undef MBEDTLS_NET_C
@@ -82,3 +82,4 @@ void *plat_calloc(size_t n, size_t size);
 void plat_free(void *p);
 int vs_snprintf(char *buf, size_t n, const char *fmt, ...);
 long long plat_time(long long *t);
+
