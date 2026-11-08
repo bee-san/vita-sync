@@ -39,16 +39,18 @@ jobs:
     name: Vita VPK
     runs-on: ubuntu-24.04
     timeout-minutes: 15
-    # The same SDK image as Rubi_for_vita's release build.
-    container: vitasdk/vitasdk@sha256:8227da1b596d981f4513cd9b36bda1e43857f6dae5bcf4312c1cd40167f7d9bb
     steps:
       - uses: actions/checkout@v4
+      # Fetch on the runner: downloading release assets from inside the SDK container
+      # can fail with gateway timeouts even when the runner can reach the same URL.
+      - name: Fetch checksum-pinned Mbed TLS
+        run: sh tools/get_mbedtls.sh
       - name: Build
         shell: bash
         run: |
-          sh tools/get_mbedtls.sh
-          cmake -S . -B build-vita -DCMAKE_BUILD_TYPE=Release
-          cmake --build build-vita --parallel 2
+          docker run --rm -v "$PWD:/src" -w /src \
+            vitasdk/vitasdk@sha256:8227da1b596d981f4513cd9b36bda1e43857f6dae5bcf4312c1cd40167f7d9bb \
+            sh -c 'cmake -S . -B build-vita -DCMAKE_BUILD_TYPE=Release && cmake --build build-vita --parallel 2'
       - name: Verify foreground-only update package
         run: python3 tools/check_vpk.py build-vita/vita_sync.vpk
       - name: Stage release files

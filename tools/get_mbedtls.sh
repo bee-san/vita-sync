@@ -7,8 +7,10 @@ cd "$(dirname "$0")/.."
 mkdir -p third_party
 cd third_party
 [ -d "mbedtls-$VER" ] && { echo "third_party/mbedtls-$VER is already there"; exit 0; }
-curl -fsSLO "https://github.com/Mbed-TLS/mbedtls/releases/download/mbedtls-$VER/mbedtls-$VER.tar.bz2"
+curl --retry 3 --retry-delay 2 --connect-timeout 20 --max-time 90 -fsSLO \
+    "https://github.com/Mbed-TLS/mbedtls/releases/download/mbedtls-$VER/mbedtls-$VER.tar.bz2"
 echo "$SHA  mbedtls-$VER.tar.bz2" | sha256sum -c -
 tar -xjf "mbedtls-$VER.tar.bz2"
 rm "mbedtls-$VER.tar.bz2"
 echo "third_party/mbedtls-$VER is ready"
+
